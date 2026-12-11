@@ -1,0 +1,282 @@
+name: strapi
+tags:
+- user
+description: Headless CMS that generates REST and GraphQL content APIs and a browser admin panel from developer-defined content models.
+schema_version: 1
+version: "{{ version }}"
+api_version: v1
+requirements:
+  core:
+    from_version: "0.6.8"
+  ecosystem_realm:
+    from_version: "0.6.8"
+  dbaas:
+    from_version: 2.2.4
+imports:
+  var_default_cores:
+    element: $core
+    kind: resource
+    link: $core.vs.variables.$default_cores
+  var_default_ram:
+    element: $core
+    kind: resource
+    link: $core.vs.variables.$default_ram
+  pg18:
+    element: $dbaas
+    kind: resource
+    link: $dbaas.types.postgres.versions.$pg18
+  core_lb:
+    element: $core
+    kind: resource
+    link: $core.network.lb.$core_lb
+  var_realm_ingress_ipv4:
+    element: $ecosystem_realm
+    kind: resource
+    link: $core.vs.variables.$realm_ingress_ipv4
+resources:
+  $core.compute.nodes:
+    strapi_node:
+      name: strapi
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      cores: $strapi.imports.$var_default_cores:value
+      ram: $strapi.imports.$var_default_ram:value
+      disk_spec:
+        kind: disks
+        disks:
+        - size: 16
+          image: "{{ images.strapi }}"
+          label: root
+        - size: $core.vs.variables.$strapi_data_disk_size:value
+          label: data
+  $core.vs.variables:
+    strapi_realm_public_record:
+      name: strapi_realm_public_record
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+      tags: [user]
+    strapi_realm_ingress_ipv4:
+      name: strapi_realm_ingress_ipv4
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+    strapi_realm_public_scheme:
+      name: strapi_realm_public_scheme
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+    strapi_data_disk_size:
+      name: strapi_data_disk_size
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+  $core.vs.values:
+    strapi_realm_public_record:
+      name: strapi_realm_public_record
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      variable: $core.vs.variables.$strapi_realm_public_record:uuid
+      value: strapi
+    strapi_realm_ingress_ipv4:
+      name: strapi_realm_ingress_ipv4
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      variable: $core.vs.variables.$strapi_realm_ingress_ipv4:uuid
+      value: $strapi.imports.$var_realm_ingress_ipv4:value
+    strapi_realm_public_scheme:
+      name: strapi_realm_public_scheme
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      variable: $core.vs.variables.$strapi_realm_public_scheme:uuid
+      value: https
+    strapi_data_disk_size:
+      name: strapi data disk size
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      value: 10
+      variable: $core.vs.variables.$strapi_data_disk_size:uuid
+  $core.config.configs:
+    strapi_env:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      path: /etc/strapi/strapi.env
+      target:
+        kind: node
+        node: $core.compute.nodes.$strapi_node:uuid
+      owner: root
+      group: app
+      mode: '0640'
+      on_change:
+        kind: shell
+        command: systemctl restart 'exordos_srv_strapi-*'
+      body:
+        kind: text
+        content: |
+          f"
+          # Address the Strapi server binds to; keep 0.0.0.0 so the realm load balancer can reach it.
+          HOST=0.0.0.0
+          # HTTP port the Strapi server listens on (admin panel at /admin, content API under /api).
+          PORT=1337
+          # External domain the CMS is served on; null means the realm-published address (EXORDOS_PUBLIC_URL). The admin panel and API are same-origin, so no base-URL setting is needed.
+          # domain: the deployer's own domain - none yet; the address the realm publishes the application at is EXORDOS_PUBLIC_URL.
+          # Node environment; run production.
+          NODE_ENV=production
+          # Database client: postgres (recommended, connected via DATABASE_URL); sqlite stores its file inside the app directory and does not survive an element update.
+          DATABASE_CLIENT=postgres
+          # Force the Community Edition so enterprise-only features stay off.
+          STRAPI_DISABLE_EE=true
+          # Switched off (the plan's dependencies): Strapi anonymous usage telemetry (sent to x.strapi.io).
+          STRAPI_TELEMETRY_DISABLED=true
+          # Admin panel survey / upsell banners that reach Strapi: off.
+          FLAG_NPS=false
+          FLAG_PROMOTE_EE=false
+          DATABASE_URL='postgresql://{$dbaas.types.postgres.instances.$strapi_postgres.users.$strapi_postgres_user:name}:{$core.secret.passwords.$strapi_postgres_password:value}@{$dbaas.types.postgres.instances.$strapi_postgres:join(ipsv4)}:5432/{$dbaas.types.postgres.instances.$strapi_postgres.databases.$strapi_postgres_db:name}'
+          APP_KEYS='{$core.secret.passwords.$strapi_secret_app_keys:value}'
+          JWT_SECRET='{$core.secret.passwords.$strapi_secret_jwt_secret:value}'
+          API_TOKEN_SALT='{$core.secret.passwords.$strapi_secret_api_token_salt:value}'
+          ENCRYPTION_KEY='{$core.secret.passwords.$strapi_secret_encryption_key:value}'
+          ADMIN_JWT_SECRET='{$core.secret.passwords.$strapi_secret_admin_jwt_secret:value}'
+          TRANSFER_TOKEN_SALT='{$core.secret.passwords.$strapi_secret_transfer_token_salt:value}'
+          # The address users open the application at, as the realm publishes it: its base URL, allowed hosts and origins.
+          EXORDOS_PUBLIC_URL='{$core.vs.variables.$strapi_realm_public_scheme:value}://{$core.dns.domains.records.$strapi_dns:full_name}'
+          "
+  $core.em.services:
+    strapi_strapi:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      name: strapi-strapi
+      path: /opt/strapi/exordos/images/run.sh examples/empty strapi start
+      user: app
+      target:
+        kind: node
+        node: $core.compute.nodes.$strapi_node:uuid
+      service_type:
+        kind: simple
+        count: 1
+      target_status: enabled
+  $strapi.imports.$core_lb.backend_pools:
+    strapi_ui_pool:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      parent: $strapi.imports.$core_lb:uuid
+      endpoints:
+      - kind: host
+        host: $core.compute.nodes.$strapi_node:default_network:ipv4
+        port: 1337
+        weight: 1
+  $core.dns.domains.records:
+    strapi_dns:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      domain: b8617d7e-7ad0-4bd3-9cf4-4ee2b7a886b8
+      type: A
+      record:
+        kind: A
+        name: $core.vs.variables.$strapi_realm_public_record:value
+        address: $core.vs.variables.$strapi_realm_ingress_ipv4:value
+  $strapi.imports.$core_lb.vhosts:
+    strapi_http:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      parent: $strapi.imports.$core_lb:uuid
+      domains:
+      - $core.dns.domains.records.$strapi_dns:full_name
+      protocol: http
+      port: 80
+  $core.network.lb.$core_lb.vhosts.$strapi_http.routes:
+    strapi_ui_route:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      parent: $core.network.lb.$core_lb.vhosts.$strapi_http:uuid
+      condition:
+        kind: prefix
+        value: /
+        allowed_ips:
+        - 0.0.0.0/0
+        actions:
+        - kind: backend
+          pool: $core.network.lb.$core_lb.backend_pools.$strapi_ui_pool:uuid
+          protocol:
+            kind: http
+        modifiers:
+        - kind: auto_header
+          headers:
+          - Host
+          - X-Forwarded-For
+          - X-Forwarded-Port
+          - X-Forwarded-Proto
+          - X-Forwarded-Prefix
+  $core.secret.passwords:
+    strapi_postgres_password:
+      name: strapi_postgres_password
+      description: strapi database password
+      constructor:
+        kind: plain
+      method: AUTO_HEX
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+    strapi_secret_app_keys:
+      name: strapi_secret_app_keys
+      description: strapi APP_KEYS
+      constructor:
+        kind: plain
+      method: AUTO_HEX
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+    strapi_secret_jwt_secret:
+      name: strapi_secret_jwt_secret
+      description: strapi JWT_SECRET
+      constructor:
+        kind: plain
+      method: AUTO_HEX
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+    strapi_secret_api_token_salt:
+      name: strapi_secret_api_token_salt
+      description: strapi API_TOKEN_SALT
+      constructor:
+        kind: plain
+      method: AUTO_HEX
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+    strapi_secret_encryption_key:
+      name: strapi_secret_encryption_key
+      description: strapi ENCRYPTION_KEY
+      constructor:
+        kind: plain
+      method: AUTO_HEX
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+    strapi_secret_admin_jwt_secret:
+      name: strapi_secret_admin_jwt_secret
+      description: strapi ADMIN_JWT_SECRET
+      constructor:
+        kind: plain
+      method: AUTO_HEX
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+    strapi_secret_transfer_token_salt:
+      name: strapi_secret_transfer_token_salt
+      description: strapi TRANSFER_TOKEN_SALT
+      constructor:
+        kind: plain
+      method: AUTO_HEX
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+  $dbaas.types.postgres.instances:
+    strapi_postgres:
+      name: strapi-postgres
+      nodes_number: 1
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      cpu: 1
+      ram: 1024
+      disk_size: 15
+      version: $strapi.imports.$pg18:uuid
+  $dbaas.types.postgres.instances.$strapi_postgres.users:
+    strapi_postgres_user:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      name: strapi_postgres_user
+      password: $core.secret.passwords.$strapi_postgres_password:value
+      instance: $dbaas.types.postgres.instances.$strapi_postgres:uuid
+  $dbaas.types.postgres.instances.$strapi_postgres.databases:
+    strapi_postgres_db:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      name: strapi_postgres_db
+      owner: $dbaas.types.postgres.instances.$strapi_postgres.users.$strapi_postgres_user:uuid
+      instance: $dbaas.types.postgres.instances.$strapi_postgres:uuid
+exports:
+  var_strapi_realm_public_record:
+    link: $core.vs.variables.$strapi_realm_public_record
+  var_strapi_realm_ingress_ipv4:
+    link: $core.vs.variables.$strapi_realm_ingress_ipv4
+  var_strapi_realm_public_scheme:
+    link: $core.vs.variables.$strapi_realm_public_scheme
+  elementizer_publication_pool_strapi_ui_pool:
+    link: $core.network.lb.$core_lb.backend_pools.$strapi_ui_pool
